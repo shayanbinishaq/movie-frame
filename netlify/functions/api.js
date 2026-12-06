@@ -6,12 +6,7 @@ import crypto from 'node:crypto';
 const JWT_SECRET = process.env.JWT_SECRET || 'frame-open-source-default-secret-change-me';
 
 function store(name) {
-  return getStore({
-    name,
-    consistency: 'strong',
-    siteID: process.env.NETLIFY_SITE_ID || process.env.SITE_ID,
-    token: process.env.NETLIFY_AUTH_TOKEN,
-  });
+  return getStore({ name, consistency: 'strong' });
 }
 
 function json(data, status = 200) {
@@ -38,7 +33,7 @@ export default async (req) => {
     const route = url.pathname.replace(/^\/(\.netlify\/functions\/api|api)/, '');
     const method = req.method;
 
-    // ─── AUTH: REGISTER ───
+    // ─── REGISTER ───
     if (route === '/auth/register' && method === 'POST') {
       const body = await req.json();
       const username = String(body.username || '').trim().toLowerCase();
@@ -61,7 +56,7 @@ export default async (req) => {
       return json({ token, user: { id: user.id, username: user.username } }, 201);
     }
 
-    // ─── AUTH: LOGIN ───
+    // ─── LOGIN ───
     if (route === '/auth/login' && method === 'POST') {
       const body = await req.json();
       const username = String(body.username || '').trim().toLowerCase();
