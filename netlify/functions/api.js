@@ -27,19 +27,34 @@ function getUserFromReq(req) {
   }
 }
 
+const TYPE_MAP = { anime: 'Anime', tv: 'TV Show', 'tv show': 'TV Show', movie: 'Movie' };
+const STATUS_MAP = {
+  watching: 'Watching',
+  completed: 'Completed',
+  plan: 'Plan to Watch',
+  'plan to watch': 'Plan to Watch',
+  'on hold': 'On Hold',
+  hold: 'On Hold',
+  dropped: 'Dropped',
+};
+
 function normalizeItem(raw) {
   const id = String(raw.id || 'frame-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
   const title = String(raw.name || raw.title || 'Untitled');
   const poster = String(raw.poster || raw.cover || '');
+  const rawType = String(raw.type || 'Anime').trim();
+  const rawStatus = String(raw.status || 'Plan to Watch').trim();
+
   return {
     ...raw,
     id,
     name: title,
     title,
-    type: String(raw.type || 'tv'),
-    status: String(raw.status || 'completed'),
-    year: raw.year ? Number(raw.year) : '',
-    episodesWatched: Number(raw.episodesWatched || 0),
+    type: TYPE_MAP[rawType.toLowerCase()] || rawType,
+    status: STATUS_MAP[rawStatus.toLowerCase()] || rawStatus,
+    year: raw.year ? Number(raw.year) : 0,
+    season: Number(raw.season || 0),
+    episode: Number(raw.episode ?? raw.episodesWatched ?? 0),
     totalEpisodes: Number(raw.totalEpisodes || 0),
     rating: Number(raw.rating || 0),
     favorite: Boolean(raw.favorite),
@@ -47,9 +62,19 @@ function normalizeItem(raw) {
     poster,
     cover: poster,
     notes: String(raw.notes || ''),
+    order: raw.order !== undefined && raw.order !== null ? Number(raw.order) : null,
     created: Number(raw.created || Date.now()),
     updated: Number(raw.updated || 0),
   };
+}
+
+function sortByCustomOrder(items) {
+  return items.map(normalizeItem).sort((a, b) => {
+    if (a.order !== null && b.order !== null) return a.order - b.order;
+    if (a.order !== null) return -1;
+    if (b.order !== null) return 1;
+    return b.created - a.created;
+  });
 }
 
 export default async (req) => {
@@ -111,16 +136,30 @@ export default async (req) => {
 
     if (route === '/items' && method === 'GET') {
       const items = (await libStore.get(key, { type: 'json' })) || [];
-      return json(items.map(normalizeItem));
+      return json(sortByCustomOrder(items));
     }
 
     if (route === '/items' && method === 'POST') {
       const body = await req.json();
-      const items = (await libStore.get(key, { type: 'json' })) || [];
-      const item = normalizeItem({ ...body, created: body.created || Date.now(), updated: 0 });
-      items.unshift(item);
-      await libStore.setJSON(key, items);
+      const items = sortByCustomOrder((await libStore.get(key, { type: 'json' })) || []);
+      const item = normalizeItem({ ...body, order: 0, created: body.created || Date.now(), updated: 0 });
+      const reindexed = [item, ...items].map((it, idx) => ({ ...it, order: idx }));
+      await libStore.setJSON(key, reindexed);
       return json(item, 201);
+    }
+
+    if (route === '/items/reorder' && method === 'PUT') {
+      const { orderedIds = [] } = await req.json();
+      const items = (await libStore.get(key, { type: 'json' })) || [];
+      const posMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+      const updated = sortByCustomOrder(
+        items.map((it) => ({
+          ...it,
+          order: posMap.has(it.id) ? posMap.get(it.id) : (it.order ?? 999999),
+        }))
+      ).map((it, idx) => ({ ...it, order: idx }));
+      await libStore.setJSON(key, updated);
+      return json(updated);
     }
 
     if (route === '/items/import' && method === 'POST') {
@@ -131,7 +170,7 @@ export default async (req) => {
         const item = normalizeItem(raw);
         map.set(item.id, item);
       }
-      const merged = Array.from(map.values()).sort((a, b) => b.created - a.created);
+      const merged = Array.from(map.values()).map((it, idx) => ({ ...it, order: idx }));
       await libStore.setJSON(key, merged);
       return json(merged);
     }

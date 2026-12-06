@@ -1,8 +1,23 @@
 import React, { useState } from 'react';
-import { Heart, Plus, Check, Edit2, Film, Tv, Sparkles } from 'lucide-react';
+import { Heart, Plus, Check, Edit2, Film, Tv, Sparkles, GripVertical } from 'lucide-react';
 import { STATUS_META, hashStr, initials, percent, progressText } from '../utils/helpers';
 
-export default function MediaCard({ item, onOpen, onFav, onStepEp, onWatched, onEdit }) {
+export default function MediaCard({
+  item,
+  onOpen,
+  onFav,
+  onStepEp,
+  onWatched,
+  onEdit,
+  draggable = false,
+  isDragging = false,
+  isDragOver = false,
+  onDragStart,
+  onDragOver,
+  onDrop,
+  onDragEnd,
+  onTouchStartCard,
+}) {
   const [imgError, setImgError] = useState(false);
   const pr = percent(item);
   const prog = progressText(item);
@@ -11,7 +26,16 @@ export default function MediaCard({ item, onOpen, onFav, onStepEp, onWatched, on
   const TypeIcon = item.type === 'Movie' ? Film : item.type === 'TV Show' ? Tv : Sparkles;
 
   return (
-    <article className="card">
+    <article
+      className={`card ${draggable ? 'is-draggable' : ''} ${isDragging ? 'dragging' : ''} ${isDragOver ? 'drag-over' : ''}`}
+      data-card-id={item.id}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onDragEnd={onDragEnd}
+      onTouchStart={onTouchStartCard}
+    >
       <div className="poster">
         <div className="poster-fb" style={{ '--h': hue }}>
           <span>{initials(item.name)}</span>
@@ -22,6 +46,8 @@ export default function MediaCard({ item, onOpen, onFav, onStepEp, onWatched, on
             src={item.poster}
             alt=""
             loading="lazy"
+            decoding="async"
+            draggable={false}
             onError={() => setImgError(true)}
           />
         )}
@@ -30,6 +56,13 @@ export default function MediaCard({ item, onOpen, onFav, onStepEp, onWatched, on
           <TypeIcon size={12} />
           {item.type === 'TV Show' ? 'TV' : item.type}
         </span>
+
+        {draggable && (
+          <span className="drag-handle" title="Drag to reorder" aria-hidden="true">
+            <GripVertical size={14} />
+          </span>
+        )}
+
         <button
           className={`fav ${item.favorite ? 'on' : ''}`}
           type="button"

@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Home, LayoutGrid, Heart, Database, Plus, Search, Shuffle,
   Play, Check, Bookmark, Pause, XCircle, Download, Upload, X, LogOut, RefreshCw
@@ -26,10 +26,17 @@ export default function App() {
   const [route, setRoute] = useState('home');
   const [query, setQuery] = useState('');
   const [typeFilter, setTypeFilter] = useState('All');
-  const [sortBy, setSortBy] = useState('added');
+  const [sortBy, setSortBy] = useState('custom');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
+
+  // Drag-and-drop state
+  const [draggedId, setDraggedId] = useState(null);
+  const [dragOverId, setDragOverId] = useState(null);
+  const touchTimerRef = useRef(null);
+  const touchDraggingIdRef = useRef(null);
+  const touchOverIdRef = useRef(null);
 
   const notify = (msg) => {
     setToastMsg(msg);
@@ -90,7 +97,6 @@ export default function App() {
     loadAccountAndItems();
   }, [token]);
 
-  // Auto-sync when switching back to phone/laptop tab
   useEffect(() => {
     const onFocus = () => {
       if (token) {
@@ -167,6 +173,87 @@ export default function App() {
     notify(`Marked “${item.name}” as watched`);
   };
 
+  // Reorder cards and persist to cloud
+  const commitReorder = async (sourceId, targetId) => {
+    if (!sourceId || !targetId || sourceId === targetId) return;
+
+    let nextItems = [];
+    setItems(prev => {
+      const copy = [...prev];
+      const fromIdx = copy.findIndex(x => x.id === sourceId);
+      const toIdx = copy.findIndex(x => x.id === targetId);
+      if (fromIdx === -1 || toIdx === -1) return prev;
+      const [moved] = copy.splice(fromIdx, 1);
+      copy.splice(toIdx, 0, moved);
+      nextItems = copy.map((it, idx) => ({ ...it, order: idx }));
+      return nextItems;
+    });
+
+    if (sortBy !== 'custom') setSortBy('custom');
+
+    if (nextItems.length) {
+      try {
+        await apiFetch('/api/items/reorder', {
+          method: 'PUT',
+          body: JSON.stringify({ orderedIds: nextItems.map(x => x.id) }),
+        });
+      } catch {
+        notify('Could not save order');
+      }
+    }
+  };
+
+  // Mobile long-press touch drag support
+  const handleTouchStartCard = (id) => {
+    clearTimeout(touchTimerRef.current);
+    touchTimerRef.current = setTimeout(() => {
+      touchDraggingIdRef.current = id;
+      touchOverIdRef.current = id;
+      setDraggedId(id);
+      setDragOverId(id);
+      if (navigator.vibrate) navigator.vibrate(25);
+    }, 260);
+  };
+
+  useEffect(() => {
+    const onTouchMove = (e) => {
+      if (!touchDraggingIdRef.current) {
+        clearTimeout(touchTimerRef.current);
+        return;
+      }
+      e.preventDefault();
+      const touch = e.touches[0];
+      const el = document.elementFromPoint(touch.clientX, touch.clientY)?.closest('[data-card-id]');
+      const overId = el?.getAttribute('data-card-id');
+      if (overId && overId !== touchOverIdRef.current) {
+        touchOverIdRef.current = overId;
+        setDragOverId(overId);
+      }
+    };
+
+    const onTouchEnd = () => {
+      clearTimeout(touchTimerRef.current);
+      const src = touchDraggingIdRef.current;
+      const dst = touchOverIdRef.current;
+      touchDraggingIdRef.current = null;
+      touchOverIdRef.current = null;
+      setDraggedId(null);
+      setDragOverId(null);
+      if (src && dst && src !== dst) {
+        commitReorder(src, dst);
+      }
+    };
+
+    window.addEventListener('touchmove', onTouchMove, { passive: false });
+    window.addEventListener('touchend', onTouchEnd);
+    window.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+      window.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, [items, sortBy]);
+
   const handleExport = () => {
     const blob = new Blob([JSON.stringify(items, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -201,22 +288,23 @@ export default function App() {
   };
 
   const filteredItems = useMemo(() => {
-    return items
-      .filter(p => {
-        if (route === 'favorites' && !p.favorite) return false;
-        if (STATUSES.includes(route) && p.status !== route) return false;
-        if (typeFilter !== 'All' && p.type !== typeFilter) return false;
-        if (query.trim()) {
-          const hay = `${p.name} ${p.notes} ${(p.genres || []).join(' ')} ${p.year}`.toLowerCase();
-          if (!hay.includes(query.toLowerCase())) return false;
-        }
-        return true;
-      })
-      .sort((a, b) => {
-        if (sortBy === 'az') return a.name.localeCompare(b.name);
-        if (sortBy === 'rating') return b.rating - a.rating;
-        return b.created - a.created;
-      });
+    const list = items.filter(p => {
+      if (route === 'favorites' && !p.favorite) return false;
+      if (STATUSES.includes(route) && p.status !== route) return false;
+      if (typeFilter !== 'All' && p.type !== typeFilter) return false;
+      if (query.trim()) {
+        const hay = `${p.name} ${p.notes} ${(p.genres || []).join(' ')} ${p.year}`.toLowerCase();
+        if (!hay.includes(query.toLowerCase())) return false;
+      }
+      return true;
+    });
+
+    if (sortBy === 'custom') return list;
+    return [...list].sort((a, b) => {
+      if (sortBy === 'az') return a.name.localeCompare(b.name);
+      if (sortBy === 'rating') return b.rating - a.rating;
+      return b.created - a.created;
+    });
   }, [items, route, typeFilter, query, sortBy]);
 
   const stats = useMemo(() => ({
@@ -226,6 +314,8 @@ export default function App() {
     plan: items.filter(i => i.status === 'Plan to Watch').length,
     episodes: items.reduce((acc, i) => acc + (i.type !== 'Movie' ? i.episode : 0), 0),
   }), [items]);
+
+  const canDrag = !query.trim() && sortBy === 'custom';
 
   if (!token) {
     return <AuthScreen onAuth={handleAuthSuccess} />;
@@ -386,7 +476,7 @@ export default function App() {
 
               <section className="section">
                 <div className="section-head">
-                  <h2>Recently added</h2>
+                  <h2>Library preview</h2>
                   <a href="#all" onClick={(e) => { e.preventDefault(); setRoute('all'); }}>See all</a>
                 </div>
                 <div className="grid">
@@ -394,6 +484,14 @@ export default function App() {
                     <MediaCard
                       key={item.id}
                       item={item}
+                      draggable
+                      isDragging={draggedId === item.id}
+                      isDragOver={dragOverId === item.id && draggedId !== item.id}
+                      onDragStart={() => setDraggedId(item.id)}
+                      onDragOver={(e) => { e.preventDefault(); if (dragOverId !== item.id) setDragOverId(item.id); }}
+                      onDrop={() => { commitReorder(draggedId, item.id); setDraggedId(null); setDragOverId(null); }}
+                      onDragEnd={() => { setDraggedId(null); setDragOverId(null); }}
+                      onTouchStartCard={() => handleTouchStartCard(item.id)}
                       onOpen={(it) => { setEditingItem(it); setModalOpen(true); }}
                       onEdit={(it) => { setEditingItem(it); setModalOpen(true); }}
                       onFav={handleToggleFav}
@@ -416,6 +514,18 @@ export default function App() {
                 </div>
               </header>
 
+              {/* Mobile quick category chips */}
+              <div className="chips">
+                <button className={`chip-link ${route === 'all' ? 'active' : ''}`} onClick={() => setRoute('all')}>
+                  All <small>{items.length}</small>
+                </button>
+                {STATUSES.map(s => (
+                  <button key={s} className={`chip-link ${route === s ? 'active' : ''}`} onClick={() => setRoute(s)}>
+                    {s} <small>{items.filter(i => i.status === s).length}</small>
+                  </button>
+                ))}
+              </div>
+
               <div className="toolbar">
                 <div className="seg">
                   {['All', ...TYPES].map(t => (
@@ -430,6 +540,7 @@ export default function App() {
                   ))}
                 </div>
                 <select value={sortBy} onChange={(e) => setSortBy(e.target.value)}>
+                  <option value="custom">Custom order (Drag)</option>
                   <option value="added">Recently added</option>
                   <option value="az">Title A–Z</option>
                   <option value="rating">Highest rated</option>
@@ -441,6 +552,14 @@ export default function App() {
                   <MediaCard
                     key={item.id}
                     item={item}
+                    draggable={canDrag}
+                    isDragging={draggedId === item.id}
+                    isDragOver={dragOverId === item.id && draggedId !== item.id}
+                    onDragStart={() => setDraggedId(item.id)}
+                    onDragOver={(e) => { e.preventDefault(); if (dragOverId !== item.id) setDragOverId(item.id); }}
+                    onDrop={() => { commitReorder(draggedId, item.id); setDraggedId(null); setDragOverId(null); }}
+                    onDragEnd={() => { setDraggedId(null); setDragOverId(null); }}
+                    onTouchStartCard={() => canDrag && handleTouchStartCard(item.id)}
                     onOpen={(it) => { setEditingItem(it); setModalOpen(true); }}
                     onEdit={(it) => { setEditingItem(it); setModalOpen(true); }}
                     onFav={handleToggleFav}
