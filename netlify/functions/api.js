@@ -29,9 +29,13 @@ function getUserFromReq(req) {
 
 function normalizeItem(raw) {
   const id = String(raw.id || 'frame-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+  const title = String(raw.name || raw.title || 'Untitled');
+  const poster = String(raw.poster || raw.cover || '');
   return {
+    ...raw,
     id,
-    title: String(raw.title || 'Untitled'),
+    name: title,
+    title,
     type: String(raw.type || 'tv'),
     status: String(raw.status || 'completed'),
     year: raw.year ? Number(raw.year) : '',
@@ -40,7 +44,8 @@ function normalizeItem(raw) {
     rating: Number(raw.rating || 0),
     favorite: Boolean(raw.favorite),
     genres: Array.isArray(raw.genres) ? raw.genres.map(String) : [],
-    poster: String(raw.poster || ''),
+    poster,
+    cover: poster,
     notes: String(raw.notes || ''),
     created: Number(raw.created || Date.now()),
     updated: Number(raw.updated || 0),

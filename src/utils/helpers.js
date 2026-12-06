@@ -19,8 +19,8 @@ export const hashStr = (s) => {
   return Math.abs(h);
 };
 
-export const initials = (n) => {
-  const w = n.replace(/[^\p{L}\p{N}\s]/gu, '').trim().split(/\s+/).filter(Boolean);
+export const initials = (n = '') => {
+  const w = String(n || '').replace(/[^\p{L}\p{N}\s]/gu, '').trim().split(/\s+/).filter(Boolean);
   return ((w[0] || '?')[0] + (w.length > 1 ? w[1][0] : '')).toUpperCase();
 };
 
