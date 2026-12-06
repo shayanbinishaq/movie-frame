@@ -27,6 +27,26 @@ function getUserFromReq(req) {
   }
 }
 
+function normalizeItem(raw) {
+  const id = String(raw.id || 'frame-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7));
+  return {
+    id,
+    title: String(raw.title || 'Untitled'),
+    type: String(raw.type || 'tv'),
+    status: String(raw.status || 'completed'),
+    year: raw.year ? Number(raw.year) : '',
+    episodesWatched: Number(raw.episodesWatched || 0),
+    totalEpisodes: Number(raw.totalEpisodes || 0),
+    rating: Number(raw.rating || 0),
+    favorite: Boolean(raw.favorite),
+    genres: Array.isArray(raw.genres) ? raw.genres.map(String) : [],
+    poster: String(raw.poster || ''),
+    notes: String(raw.notes || ''),
+    created: Number(raw.created || Date.now()),
+    updated: Number(raw.updated || 0),
+  };
+}
+
 export default async (req) => {
   try {
     const url = new URL(req.url);
@@ -86,13 +106,13 @@ export default async (req) => {
 
     if (route === '/items' && method === 'GET') {
       const items = (await libStore.get(key, { type: 'json' })) || [];
-      return json(items);
+      return json(items.map(normalizeItem));
     }
 
     if (route === '/items' && method === 'POST') {
       const body = await req.json();
       const items = (await libStore.get(key, { type: 'json' })) || [];
-      const item = { ...body, created: body.created || Date.now(), updated: 0 };
+      const item = normalizeItem({ ...body, created: body.created || Date.now(), updated: 0 });
       items.unshift(item);
       await libStore.setJSON(key, items);
       return json(item, 201);
@@ -101,10 +121,10 @@ export default async (req) => {
     if (route === '/items/import' && method === 'POST') {
       const { items: incoming = [], mode = 'merge' } = await req.json();
       const existing = mode === 'replace' ? [] : (await libStore.get(key, { type: 'json' })) || [];
-      const map = new Map(existing.map((it) => [it.id, it]));
+      const map = new Map(existing.map((it) => [it.id, normalizeItem(it)]));
       for (const raw of incoming) {
-        const id = raw.id || 'frame-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-        map.set(id, { ...raw, id });
+        const item = normalizeItem(raw);
+        map.set(item.id, item);
       }
       const merged = Array.from(map.values()).sort((a, b) => b.created - a.created);
       await libStore.setJSON(key, merged);
@@ -118,7 +138,7 @@ export default async (req) => {
         const body = await req.json();
         const idx = items.findIndex((x) => x.id === id);
         if (idx === -1) return json({ error: 'Not found' }, 404);
-        items[idx] = { ...items[idx], ...body, id, updated: Date.now() };
+        items[idx] = normalizeItem({ ...items[idx], ...body, id, updated: Date.now() });
         await libStore.setJSON(key, items);
         return json(items[idx]);
       }
