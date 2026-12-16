@@ -3,23 +3,41 @@ import { X, Trash2, Sparkles, Loader2 } from 'lucide-react';
 import { TYPES, STATUSES, uid, todayISO } from '../utils/helpers';
 
 export async function fetchMetadata(title, type) {
-  const q = encodeURIComponent(title.trim());
+  const q = title.trim();
   if (!q) return null;
 
   if (type === 'Anime') {
-    const res = await fetch(`https://api.jikan.moe/v4/anime?q=${q}&limit=5`);
+    const query = `
+      query ($search: String) {
+        Page(page: 1, perPage: 5) {
+          media(search: $search, type: ANIME, sort: SEARCH_MATCH) {
+            coverImage { extraLarge large }
+            seasonYear
+            startDate { year }
+            episodes
+            genres
+          }
+        }
+      }
+    `;
+    const res = await fetch('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ query, variables: { search: q } }),
+    });
     const data = await res.json();
-    const list = (data.data || []).map((item) => ({
-      poster: item.images?.jpg?.large_image_url || item.images?.jpg?.image_url || '',
-      year: item.year || (item.aired?.from ? new Date(item.aired.from).getFullYear() : 0),
+    const media = data?.data?.Page?.media || [];
+    const list = media.map((item) => ({
+      poster: item.coverImage?.extraLarge || item.coverImage?.large || '',
+      year: item.seasonYear || item.startDate?.year || 0,
       totalEpisodes: item.episodes || 0,
-      genres: (item.genres || []).map((g) => g.name).join(', '),
+      genres: (item.genres || []).join(', '),
     }));
     return list.filter((x) => x.poster);
   }
 
   if (type === 'TV Show') {
-    const res = await fetch(`https://api.tvmaze.com/search/shows?q=${q}`);
+    const res = await fetch(`https://api.tvmaze.com/search/shows?q=${encodeURIComponent(q)}`);
     const data = await res.json();
     const list = (data || []).map(({ show }) => ({
       poster: show.image?.original || show.image?.medium || '',
@@ -31,7 +49,7 @@ export async function fetchMetadata(title, type) {
   }
 
   // Movie (iTunes Search API - free, no key required)
-  const res = await fetch(`https://itunes.apple.com/search?term=${q}&media=movie&limit=5`);
+  const res = await fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&media=movie&limit=5`);
   const data = await res.json();
   const list = (data.results || []).map((m) => ({
     poster: m.artworkUrl100 ? m.artworkUrl100.replace('100x100bb', '600x900bb') : '',
