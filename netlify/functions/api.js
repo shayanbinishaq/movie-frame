@@ -174,6 +174,22 @@ export default async (req) => {
       await libStore.setJSON(key, merged);
       return json(merged);
     }
+    
+    if (route === '/items/bulk-posters' && method === 'PUT') {
+      const { updates = {} } = await req.json(); // { [id]: posterUrl }
+      const items = (await libStore.get(key, { type: 'json' })) || [];
+      const updated = items.map((it) => {
+        const nextPoster = updates[it.id];
+        if (!nextPoster) return it;
+        return {
+          ...it,
+          poster: String(nextPoster),
+          cover: String(nextPoster),
+        };
+      });
+      await libStore.setJSON(key, updated);
+      return json(sortByCustomOrder(updated));
+    }
 
     if (route.startsWith('/items/')) {
       const id = route.slice('/items/'.length);

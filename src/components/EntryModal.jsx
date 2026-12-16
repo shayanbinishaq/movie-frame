@@ -1,6 +1,46 @@
-import React, { useState, useEffect } from 'react';
-import { X, Trash2 } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, Trash2, Sparkles, Loader2 } from 'lucide-react';
 import { TYPES, STATUSES, uid, todayISO } from '../utils/helpers';
+
+export async function fetchMetadata(title, type) {
+  const q = encodeURIComponent(title.trim());
+  if (!q) return null;
+
+  if (type === 'Anime') {
+    const res = await fetch(`https://api.jikan.moe/v4/anime?q=${q}&limit=5`);
+    const data = await res.json();
+    const list = (data.data || []).map((item) => ({
+      poster: item.images?.jpg?.large_image_url || item.images?.jpg?.image_url || '',
+      year: item.year || (item.aired?.from ? new Date(item.aired.from).getFullYear() : 0),
+      totalEpisodes: item.episodes || 0,
+      genres: (item.genres || []).map((g) => g.name).join(', '),
+    }));
+    return list.filter((x) => x.poster);
+  }
+
+  if (type === 'TV Show') {
+    const res = await fetch(`https://api.tvmaze.com/search/shows?q=${q}`);
+    const data = await res.json();
+    const list = (data || []).map(({ show }) => ({
+      poster: show.image?.original || show.image?.medium || '',
+      year: show.premiered ? Number(show.premiered.slice(0, 4)) : 0,
+      totalEpisodes: 0,
+      genres: (show.genres || []).join(', '),
+    }));
+    return list.filter((x) => x.poster);
+  }
+
+  // Movie (iTunes Search API - free, no key required)
+  const res = await fetch(`https://itunes.apple.com/search?term=${q}&media=movie&limit=5`);
+  const data = await res.json();
+  const list = (data.results || []).map((m) => ({
+    poster: m.artworkUrl100 ? m.artworkUrl100.replace('100x100bb', '600x900bb') : '',
+    year: m.releaseDate ? Number(m.releaseDate.slice(0, 4)) : 0,
+    totalEpisodes: 0,
+    genres: m.primaryGenreName || '',
+  }));
+  return list.filter((x) => x.poster);
+}
 
 export default function EntryModal({ open, item, defaultStatus, onClose, onSave, onDelete }) {
   const [form, setForm] = useState({
@@ -9,11 +49,18 @@ export default function EntryModal({ open, item, defaultStatus, onClose, onSave,
     genres: '', notes: '', favorite: false
   });
   const [error, setError] = useState('');
+  const [fetchingPoster, setFetchingPoster] = useState(false);
+  const [matches, setMatches] = useState([]);
+  const [matchIdx, setMatchIdx] = useState(0);
+  const userEditedPosterRef = useRef(false);
 
   useEffect(() => {
     if (!open) return;
     setError('');
+    setMatches([]);
+    setMatchIdx(0);
     if (item) {
+      userEditedPosterRef.current = Boolean(item.poster);
       setForm({
         ...item,
         year: item.year || '',
@@ -24,6 +71,7 @@ export default function EntryModal({ open, item, defaultStatus, onClose, onSave,
         genres: (item.genres || []).join(', '),
       });
     } else {
+      userEditedPosterRef.current = false;
       setForm({
         name: '', type: 'Anime', status: defaultStatus || 'Watching', poster: '',
         year: '', season: '', episode: '', totalEpisodes: '', rating: '',
@@ -33,7 +81,60 @@ export default function EntryModal({ open, item, defaultStatus, onClose, onSave,
     }
   }, [open, item, defaultStatus]);
 
+  const applyMatch = (match) => {
+    if (!match) return;
+    setForm((prev) => ({
+      ...prev,
+      poster: match.poster || prev.poster,
+      year: prev.year || match.year || '',
+      totalEpisodes: prev.totalEpisodes || match.totalEpisodes || '',
+      genres: prev.genres || match.genres || '',
+    }));
+  };
+
+  const lookupPoster = async (titleVal, typeVal, force = false) => {
+    if (titleVal.trim().length < 2) return;
+    if (!force && userEditedPosterRef.current) return;
+
+    setFetchingPoster(true);
+    try {
+      const results = await fetchMetadata(titleVal, typeVal);
+      if (results && results.length > 0) {
+        setMatches(results);
+        setMatchIdx(0);
+        applyMatch(results[0]);
+      }
+    } catch {
+      // Ignore network failures silently; user can still paste URL manually
+    } finally {
+      setFetchingPoster(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!open || item) return;
+    if (form.name.trim().length < 2) return;
+
+    const timer = setTimeout(() => {
+      lookupPoster(form.name, form.type, false);
+    }, 500);
+
+    return () => clearTimeout(timer);
+  }, [form.name, form.type, open, item]);
+
   if (!open) return null;
+
+  const handleCycleOrFetch = () => {
+    if (matches.length > 1) {
+      const next = (matchIdx + 1) % matches.length;
+      setMatchIdx(next);
+      userEditedPosterRef.current = false;
+      applyMatch(matches[next]);
+    } else {
+      userEditedPosterRef.current = false;
+      lookupPoster(form.name, form.type, true);
+    }
+  };
 
   const handleSubmit = (e) => {
     e.preventDefault();
@@ -75,14 +176,26 @@ export default function EntryModal({ open, item, defaultStatus, onClose, onSave,
             <div className="fields">
               <div className="field">
                 <label>Title <b className="req">*</b></label>
-                <input value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} placeholder="e.g. Frieren: Beyond Journey's End" autoFocus />
+                <input
+                  value={form.name}
+                  onChange={e => setForm({ ...form, name: e.target.value })}
+                  placeholder="e.g. Frieren: Beyond Journey's End"
+                  autoFocus
+                />
                 {error && <em className="ferr">{error}</em>}
               </div>
 
               <div className="row2">
                 <div className="field">
                   <label>Category</label>
-                  <select value={form.type} onChange={e => setForm({ ...form, type: e.target.value })}>
+                  <select
+                    value={form.type}
+                    onChange={e => {
+                      userEditedPosterRef.current = false;
+                      setMatches([]);
+                      setForm({ ...form, type: e.target.value, poster: '' });
+                    }}
+                  >
                     {TYPES.map(t => <option key={t}>{t}</option>)}
                   </select>
                 </div>
@@ -94,14 +207,48 @@ export default function EntryModal({ open, item, defaultStatus, onClose, onSave,
                 </div>
               </div>
 
-              <div className="row2">
-                <div className="field">
-                  <label>Poster URL</label>
-                  <input value={form.poster} onChange={e => setForm({ ...form, poster: e.target.value })} placeholder="https://..." />
+              <div className="field">
+                <label>
+                  Poster URL {fetchingPoster && <span style={{ color: 'var(--accent2)', marginLeft: 6 }}>Finding poster…</span>}
+                </label>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  {form.poster && (
+                    <img
+                      src={form.poster}
+                      alt="Poster preview"
+                      style={{ width: 36, height: 52, objectFit: 'cover', borderRadius: 6, border: '1px solid var(--line2)', flexShrink: 0 }}
+                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                    />
+                  )}
+                  <input
+                    value={form.poster}
+                    onChange={e => {
+                      userEditedPosterRef.current = true;
+                      setForm({ ...form, poster: e.target.value });
+                    }}
+                    placeholder="Auto-fills when you type a title (or paste URL)"
+                  />
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={handleCycleOrFetch}
+                    disabled={fetchingPoster || form.name.trim().length < 2}
+                    title={matches.length > 1 ? `Try next poster (${matchIdx + 1}/${matches.length})` : 'Auto-find poster'}
+                  >
+                    {fetchingPoster ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+                    {matches.length > 1 ? `Next (${matchIdx + 1}/${matches.length})` : 'Find'}
+                  </button>
                 </div>
+              </div>
+
+              <div className="row2">
                 <div className="field">
                   <label>Release year</label>
                   <input type="number" value={form.year} onChange={e => setForm({ ...form, year: e.target.value })} placeholder="2024" />
+                </div>
+                <div className="field">
+                  <label>Rating (0–10)</label>
+                  <input type="number" step="0.1" min="0" max="10" value={form.rating} onChange={e => setForm({ ...form, rating: e.target.value })} placeholder="9.0" />
                 </div>
               </div>
 
@@ -122,18 +269,12 @@ export default function EntryModal({ open, item, defaultStatus, onClose, onSave,
                 </div>
               )}
 
-              <div className="row2">
+              {form.status === 'Completed' && (
                 <div className="field">
-                  <label>Rating (0–10)</label>
-                  <input type="number" step="0.1" min="0" max="10" value={form.rating} onChange={e => setForm({ ...form, rating: e.target.value })} placeholder="9.0" />
+                  <label>Date completed</label>
+                  <input type="date" value={form.completed} onChange={e => setForm({ ...form, completed: e.target.value })} />
                 </div>
-                {form.status === 'Completed' && (
-                  <div className="field">
-                    <label>Date completed</label>
-                    <input type="date" value={form.completed} onChange={e => setForm({ ...form, completed: e.target.value })} />
-                  </div>
-                )}
-              </div>
+              )}
 
               <div className="field">
                 <label>Genres</label>

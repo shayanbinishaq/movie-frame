@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Home, LayoutGrid, Heart, Database, Plus, Search, Shuffle,
-  Play, Check, Bookmark, Pause, XCircle, Download, Upload, X, LogOut, RefreshCw
+  Play, Check, Bookmark, Pause, XCircle, Download, Upload, X, LogOut, RefreshCw, Image
 } from 'lucide-react';
 import { STATUSES, TYPES, todayISO } from './utils/helpers';
 import MediaCard from './components/MediaCard';
-import EntryModal from './components/EntryModal';
+import EntryModal, { fetchMetadata } from './components/EntryModal';
 import AuthScreen from './components/AuthScreen';
 
 const STATUS_ICONS = {
@@ -30,11 +30,13 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [toastMsg, setToastMsg] = useState('');
+  const [fixingPosters, setFixingPosters] = useState(false);
+  const [fixProgress, setFixProgress] = useState('');
 
   // Drag-and-drop state
   const [draggedId, setDraggedId] = useState(null);
   const [dragOverId, setDragOverId] = useState(null);
-  const draggedIdRef = useRef(null); // <-- UPDATED: added ref to reliably track dragged card ID
+  const draggedIdRef = useRef(null);
   const touchTimerRef = useRef(null);
   const touchDraggingIdRef = useRef(null);
   const touchOverIdRef = useRef(null);
@@ -174,7 +176,7 @@ export default function App() {
     notify(`Marked “${item.name}” as watched`);
   };
 
-  // <-- UPDATED: Reorder cards synchronously and persist to cloud
+  // Reorder cards and persist to cloud
   const commitReorder = async (sourceId, targetId) => {
     if (!sourceId || !targetId || sourceId === targetId) return;
 
@@ -276,6 +278,47 @@ export default function App() {
     const updatedList = await res.json();
     setItems(updatedList);
     notify(`Imported ${list.length} titles to your account`);
+  };
+
+  const handleBulkFixPosters = async (onlyMissing = false) => {
+    if (fixingPosters || !items.length) return;
+    setFixingPosters(true);
+    const targets = onlyMissing ? items.filter(i => !i.poster) : items;
+    const updates = {};
+
+    for (let i = 0; i < targets.length; i++) {
+      const item = targets[i];
+      setFixProgress(`Checking ${i + 1} / ${targets.length}: ${item.name}`);
+      try {
+        const results = await fetchMetadata(item.name, item.type);
+        if (results && results[0]?.poster) {
+          updates[item.id] = results[0].poster;
+        }
+      } catch {
+        // Keep existing poster if lookup fails
+      }
+      await new Promise((r) => setTimeout(r, 380));
+    }
+
+    const count = Object.keys(updates).length;
+    if (count > 0) {
+      try {
+        const res = await apiFetch('/api/items/bulk-posters', {
+          method: 'PUT',
+          body: JSON.stringify({ updates }),
+        });
+        const saved = await res.json();
+        if (Array.isArray(saved)) setItems(saved);
+        notify(`Updated posters for ${count} titles`);
+      } catch {
+        notify('Failed to save updated posters');
+      }
+    } else {
+      notify('No new posters found');
+    }
+
+    setFixingPosters(false);
+    setFixProgress('');
   };
 
   const pickRandom = () => {
@@ -447,6 +490,31 @@ export default function App() {
                     <input type="file" accept=".json,application/json" hidden onChange={handleImportFile} />
                   </label>
                 </div>
+                <div className="panel">
+                  <div className="p-ico"><Image size={18} /></div>
+                  <h3 className="big">Auto-Fix Posters</h3>
+                  <p className="d">
+                    {fixingPosters
+                      ? fixProgress
+                      : 'Refresh poster images across your library without changing order, ratings, or favorites.'}
+                  </p>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      className="btn primary"
+                      disabled={fixingPosters}
+                      onClick={() => handleBulkFixPosters(false)}
+                    >
+                      <Image size={16} /> {fixingPosters ? 'Updating…' : 'Refresh all posters'}
+                    </button>
+                    <button
+                      className="btn"
+                      disabled={fixingPosters}
+                      onClick={() => handleBulkFixPosters(true)}
+                    >
+                      Only missing
+                    </button>
+                  </div>
+                </div>
               </div>
             </>
           ) : route === 'home' ? (
@@ -486,7 +554,6 @@ export default function App() {
                       draggable
                       isDragging={draggedId === item.id}
                       isDragOver={dragOverId === item.id && draggedId !== item.id}
-                      // <-- UPDATED: Dashboard drag handlers using draggedIdRef + dataTransfer
                       onDragStart={(e) => {
                         draggedIdRef.current = item.id;
                         setDraggedId(item.id);
@@ -576,7 +643,6 @@ export default function App() {
                     draggable={canDrag}
                     isDragging={draggedId === item.id}
                     isDragOver={dragOverId === item.id && draggedId !== item.id}
-                    // <-- UPDATED: Library drag handlers using draggedIdRef + dataTransfer
                     onDragStart={(e) => {
                       draggedIdRef.current = item.id;
                       setDraggedId(item.id);
