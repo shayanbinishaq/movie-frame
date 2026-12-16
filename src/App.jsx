@@ -34,6 +34,7 @@ export default function App() {
   // Drag-and-drop state
   const [draggedId, setDraggedId] = useState(null);
   const [dragOverId, setDragOverId] = useState(null);
+  const draggedIdRef = useRef(null); // <-- UPDATED: added ref to reliably track dragged card ID
   const touchTimerRef = useRef(null);
   const touchDraggingIdRef = useRef(null);
   const touchOverIdRef = useRef(null);
@@ -173,33 +174,31 @@ export default function App() {
     notify(`Marked “${item.name}” as watched`);
   };
 
-  // Reorder cards and persist to cloud
+  // <-- UPDATED: Reorder cards synchronously and persist to cloud
   const commitReorder = async (sourceId, targetId) => {
     if (!sourceId || !targetId || sourceId === targetId) return;
 
-    let nextItems = [];
-    setItems(prev => {
-      const copy = [...prev];
-      const fromIdx = copy.findIndex(x => x.id === sourceId);
-      const toIdx = copy.findIndex(x => x.id === targetId);
-      if (fromIdx === -1 || toIdx === -1) return prev;
-      const [moved] = copy.splice(fromIdx, 1);
-      copy.splice(toIdx, 0, moved);
-      nextItems = copy.map((it, idx) => ({ ...it, order: idx }));
-      return nextItems;
-    });
+    const fromIdx = items.findIndex(x => x.id === sourceId);
+    const toIdx = items.findIndex(x => x.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
 
+    const copy = [...items];
+    const [moved] = copy.splice(fromIdx, 1);
+    copy.splice(toIdx, 0, moved);
+    const nextItems = copy.map((it, idx) => ({ ...it, order: idx }));
+
+    setItems(nextItems);
     if (sortBy !== 'custom') setSortBy('custom');
 
-    if (nextItems.length) {
-      try {
-        await apiFetch('/api/items/reorder', {
-          method: 'PUT',
-          body: JSON.stringify({ orderedIds: nextItems.map(x => x.id) }),
-        });
-      } catch {
-        notify('Could not save order');
-      }
+    try {
+      const res = await apiFetch('/api/items/reorder', {
+        method: 'PUT',
+        body: JSON.stringify({ orderedIds: nextItems.map(x => x.id) }),
+      });
+      const saved = await res.json();
+      if (Array.isArray(saved)) setItems(saved);
+    } catch {
+      notify('Could not save order');
     }
   };
 
@@ -487,10 +486,32 @@ export default function App() {
                       draggable
                       isDragging={draggedId === item.id}
                       isDragOver={dragOverId === item.id && draggedId !== item.id}
-                      onDragStart={() => setDraggedId(item.id)}
-                      onDragOver={(e) => { e.preventDefault(); if (dragOverId !== item.id) setDragOverId(item.id); }}
-                      onDrop={() => { commitReorder(draggedId, item.id); setDraggedId(null); setDragOverId(null); }}
-                      onDragEnd={() => { setDraggedId(null); setDragOverId(null); }}
+                      // <-- UPDATED: Dashboard drag handlers using draggedIdRef + dataTransfer
+                      onDragStart={(e) => {
+                        draggedIdRef.current = item.id;
+                        setDraggedId(item.id);
+                        if (e.dataTransfer) {
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', item.id);
+                        }
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        if (dragOverId !== item.id) setDragOverId(item.id);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        const srcId = draggedIdRef.current || e.dataTransfer?.getData('text/plain');
+                        commitReorder(srcId, item.id);
+                        draggedIdRef.current = null;
+                        setDraggedId(null);
+                        setDragOverId(null);
+                      }}
+                      onDragEnd={() => {
+                        draggedIdRef.current = null;
+                        setDraggedId(null);
+                        setDragOverId(null);
+                      }}
                       onTouchStartCard={() => handleTouchStartCard(item.id)}
                       onOpen={(it) => { setEditingItem(it); setModalOpen(true); }}
                       onEdit={(it) => { setEditingItem(it); setModalOpen(true); }}
@@ -555,10 +576,32 @@ export default function App() {
                     draggable={canDrag}
                     isDragging={draggedId === item.id}
                     isDragOver={dragOverId === item.id && draggedId !== item.id}
-                    onDragStart={() => setDraggedId(item.id)}
-                    onDragOver={(e) => { e.preventDefault(); if (dragOverId !== item.id) setDragOverId(item.id); }}
-                    onDrop={() => { commitReorder(draggedId, item.id); setDraggedId(null); setDragOverId(null); }}
-                    onDragEnd={() => { setDraggedId(null); setDragOverId(null); }}
+                    // <-- UPDATED: Library drag handlers using draggedIdRef + dataTransfer
+                    onDragStart={(e) => {
+                      draggedIdRef.current = item.id;
+                      setDraggedId(item.id);
+                      if (e.dataTransfer) {
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', item.id);
+                      }
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverId !== item.id) setDragOverId(item.id);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const srcId = draggedIdRef.current || e.dataTransfer?.getData('text/plain');
+                      commitReorder(srcId, item.id);
+                      draggedIdRef.current = null;
+                      setDraggedId(null);
+                      setDragOverId(null);
+                    }}
+                    onDragEnd={() => {
+                      draggedIdRef.current = null;
+                      setDraggedId(null);
+                      setDragOverId(null);
+                    }}
                     onTouchStartCard={() => canDrag && handleTouchStartCard(item.id)}
                     onOpen={(it) => { setEditingItem(it); setModalOpen(true); }}
                     onEdit={(it) => { setEditingItem(it); setModalOpen(true); }}
