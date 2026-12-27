@@ -1,9 +1,11 @@
 import { getStore } from '@netlify/blobs';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import nodemailer from 'nodemailer';
 import crypto from 'node:crypto';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'frame-open-source-default-secret-change-me';
+const OTP_TTL_MS = 10 * 60 * 1000;
 
 function store(name) {
   return getStore({ name, consistency: 'strong' });
@@ -25,6 +27,42 @@ function getUserFromReq(req) {
   } catch {
     return null;
   }
+}
+
+async function sendOtpEmail(to, otp, username) {
+  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const port = Number(process.env.SMTP_PORT || 465);
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS;
+  const from = process.env.SMTP_FROM || `FRAME <${user}>`;
+
+  if (!user || !pass) {
+    throw new Error('SMTP credentials are not configured on the server');
+  }
+
+  const transporter = nodemailer.createTransport({
+    host,
+    port,
+    secure: port === 465,
+    auth: { user, pass },
+  });
+
+  await transporter.sendMail({
+    from,
+    to,
+    subject: 'Your FRAME password reset code',
+    text: `Hi @${username},\n\nYour password reset OTP is: ${otp}\n\nThis code expires in 10 minutes. If you didn't request this, you can ignore this email.`,
+    html: `
+      <div style="font-family:system-ui,-apple-system,sans-serif;max-width:440px;margin:auto;padding:24px;background:#101018;color:#ececf4;border-radius:14px;">
+        <h2 style="margin:0 0 8px;">FRAME Password Reset</h2>
+        <p style="color:#a4a4ba;margin:0 0 20px;">Hi <strong>@${username}</strong>, use this 6-digit code to reset your password:</p>
+        <div style="font-size:32px;font-weight:700;letter-spacing:8px;text-align:center;padding:16px;background:#171722;border-radius:10px;color:#aa9eff;">
+          ${otp}
+        </div>
+        <p style="color:#70708a;font-size:12px;margin:20px 0 0;">This code expires in 10 minutes. If you did not request this, ignore this email.</p>
+      </div>
+    `,
+  });
 }
 
 const TYPE_MAP = { anime: 'Anime', tv: 'TV Show', 'tv show': 'TV Show', movie: 'Movie' };
@@ -86,99 +124,134 @@ export default async (req) => {
     if (route === '/auth/register' && method === 'POST') {
       const body = await req.json();
       const username = String(body.username || '').trim().toLowerCase();
+      const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
-      const recoveryCode = String(body.recoveryCode || '').trim().toLowerCase();
+
       if (username.length < 3) return json({ error: 'Username must be at least 3 characters' }, 400);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return json({ error: 'Enter a valid email address' }, 400);
       if (password.length < 4) return json({ error: 'Password must be at least 4 characters' }, 400);
-      if (recoveryCode.length < 4) return json({ error: 'Recovery code must be at least 4 characters' }, 400);
 
       const usersStore = store('frame-users');
       const users = (await usersStore.get('all-users', { type: 'json' })) || [];
       if (users.some((u) => u.username === username)) {
         return json({ error: 'Username is already taken' }, 409);
       }
+      if (users.some((u) => u.email === email)) {
+        return json({ error: 'Email is already registered' }, 409);
+      }
 
       const passwordHash = await bcrypt.hash(password, 10);
-      const recoveryCodeHash = await bcrypt.hash(recoveryCode, 10);
-      const user = { id: crypto.randomUUID(), username, passwordHash, recoveryCodeHash, created: Date.now() };
+      const user = { id: crypto.randomUUID(), username, email, passwordHash, created: Date.now() };
       users.push(user);
       await usersStore.setJSON('all-users', users);
 
       const token = jwt.sign({ id: user.id, username: user.username }, JWT_SECRET, { expiresIn: '60d' });
-      return json({ token, user: { id: user.id, username: user.username } }, 201);
+      return json({ token, user: { id: user.id, username: user.username, email: user.email } }, 201);
     }
 
     if (route === '/auth/login' && method === 'POST') {
       const body = await req.json();
-      const username = String(body.username || '').trim().toLowerCase();
+      const identifier = String(body.username || '').trim().toLowerCase();
       const password = String(body.password || '');
 
       const usersStore = store('frame-users');
       const users = (await usersStore.get('all-users', { type: 'json' })) || [];
-      const user = users.find((u) => u.username === username);
+      const user = users.find((u) => u.username === identifier || (u.email && u.email === identifier));
       if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
         return json({ error: 'Invalid username or password' }, 401);
       }
 
       const token = jwt.sign({ id: user.id, username: user.username }, JWT_SECRET, { expiresIn: '60d' });
-      return json({ token, user: { id: user.id, username: user.username } });
+      return json({ token, user: { id: user.id, username: user.username, email: user.email || '' } });
+    }
+
+    if (route === '/auth/forgot-password' && method === 'POST') {
+      const body = await req.json();
+      const identifier = String(body.email || body.username || '').trim().toLowerCase();
+      if (!identifier) return json({ error: 'Enter your email or username' }, 400);
+
+      const usersStore = store('frame-users');
+      const users = (await usersStore.get('all-users', { type: 'json' })) || [];
+      const target = users.find((u) => (u.email && u.email === identifier) || u.username === identifier);
+
+      if (!target || !target.email) {
+        return json({ error: 'No account with a registered email found' }, 404);
+      }
+
+      const otp = String(crypto.randomInt(100000, 1000000));
+      const otpHash = await bcrypt.hash(otp, 10);
+
+      const otpStore = store('frame-otps');
+      await otpStore.setJSON(`otp-${target.id}`, {
+        otpHash,
+        expiresAt: Date.now() + OTP_TTL_MS,
+      });
+
+      await sendOtpEmail(target.email, otp, target.username);
+      return json({ ok: true, message: 'OTP sent to your email' });
     }
 
     if (route === '/auth/reset-password' && method === 'POST') {
       const body = await req.json();
-      const username = String(body.username || '').trim().toLowerCase();
-      const recoveryCode = String(body.recoveryCode || '').trim().toLowerCase();
+      const identifier = String(body.email || body.username || '').trim().toLowerCase();
+      const otp = String(body.otp || '').trim();
       const newPassword = String(body.newPassword || '');
 
-      if (!username || !recoveryCode) return json({ error: 'Username and recovery code are required' }, 400);
+      if (!identifier || !otp) return json({ error: 'Email/username and OTP are required' }, 400);
       if (newPassword.length < 4) return json({ error: 'New password must be at least 4 characters' }, 400);
 
       const usersStore = store('frame-users');
       const users = (await usersStore.get('all-users', { type: 'json' })) || [];
-      const idx = users.findIndex((u) => u.username === username);
-      if (idx === -1) return json({ error: 'Invalid username or recovery code' }, 401);
+      const idx = users.findIndex((u) => (u.email && u.email === identifier) || u.username === identifier);
+      if (idx === -1) return json({ error: 'Account not found' }, 404);
 
       const target = users[idx];
-      const adminKey = String(process.env.ADMIN_RESET_KEY || '').trim().toLowerCase();
-      const matchesAdmin = Boolean(adminKey) && recoveryCode === adminKey;
-      const matchesUser = target.recoveryCodeHash
-        ? await bcrypt.compare(recoveryCode, target.recoveryCodeHash)
-        : false;
-
-      if (!matchesUser && !matchesAdmin) {
-        return json({ error: 'Invalid username or recovery code' }, 401);
+      const otpStore = store('frame-otps');
+      const record = await otpStore.get(`otp-${target.id}`, { type: 'json' });
+      if (!record || Date.now() > record.expiresAt) {
+        return json({ error: 'OTP expired or not requested' }, 400);
       }
+
+      const valid = await bcrypt.compare(otp, record.otpHash);
+      if (!valid) return json({ error: 'Invalid OTP code' }, 401);
 
       target.passwordHash = await bcrypt.hash(newPassword, 10);
       users[idx] = target;
       await usersStore.setJSON('all-users', users);
+      await otpStore.delete(`otp-${target.id}`);
 
       const token = jwt.sign({ id: target.id, username: target.username }, JWT_SECRET, { expiresIn: '60d' });
-      return json({ token, user: { id: target.id, username: target.username } });
+      return json({ token, user: { id: target.id, username: target.username, email: target.email || '' } });
     }
 
     const user = getUserFromReq(req);
     if (!user) return json({ error: 'Authentication required' }, 401);
 
     if (route === '/auth/me' && method === 'GET') {
-      return json({ user: { id: user.id, username: user.username } });
+      const usersStore = store('frame-users');
+      const users = (await usersStore.get('all-users', { type: 'json' })) || [];
+      const full = users.find((u) => u.id === user.id);
+      return json({ user: { id: user.id, username: user.username, email: full?.email || '' } });
     }
 
-    if (route === '/auth/set-recovery-code' && method === 'POST') {
+    if (route === '/auth/set-email' && method === 'POST') {
       const body = await req.json();
-      const recoveryCode = String(body.recoveryCode || '').trim().toLowerCase();
-      if (recoveryCode.length < 4) {
-        return json({ error: 'Recovery code must be at least 4 characters' }, 400);
+      const email = String(body.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return json({ error: 'Enter a valid email address' }, 400);
       }
 
       const usersStore = store('frame-users');
       const users = (await usersStore.get('all-users', { type: 'json' })) || [];
+      if (users.some((u) => u.email === email && u.id !== user.id)) {
+        return json({ error: 'Email is already used by another account' }, 409);
+      }
       const idx = users.findIndex((u) => u.id === user.id);
       if (idx === -1) return json({ error: 'User not found' }, 404);
 
-      users[idx].recoveryCodeHash = await bcrypt.hash(recoveryCode, 10);
+      users[idx].email = email;
       await usersStore.setJSON('all-users', users);
-      return json({ ok: true });
+      return json({ ok: true, email });
     }
 
     const libStore = store('frame-libraries');

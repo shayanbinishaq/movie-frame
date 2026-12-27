@@ -1,36 +1,40 @@
 import React, { useState } from 'react';
 
 export default function AuthScreen({ onAuth }) {
-  const [mode, setMode] = useState('login');
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'forgot' | 'verify'
   const [username, setUsername] = useState('');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [recoveryCode, setRecoveryCode] = useState('');
+  const [otp, setOtp] = useState('');
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
   const [busy, setBusy] = useState(false);
 
   const switchMode = (next) => {
     setMode(next);
     setError('');
+    setInfo('');
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
+    setInfo('');
     setBusy(true);
     try {
-      const endpoint =
-        mode === 'login'
-          ? '/api/auth/login'
-          : mode === 'register'
-          ? '/api/auth/register'
-          : '/api/auth/reset-password';
+      let endpoint = '/api/auth/login';
+      let body = { username, password };
 
-      const body =
-        mode === 'login'
-          ? { username, password }
-          : mode === 'register'
-          ? { username, password, recoveryCode }
-          : { username, recoveryCode, newPassword: password };
+      if (mode === 'register') {
+        endpoint = '/api/auth/register';
+        body = { username, email, password };
+      } else if (mode === 'forgot') {
+        endpoint = '/api/auth/forgot-password';
+        body = { email };
+      } else if (mode === 'verify') {
+        endpoint = '/api/auth/reset-password';
+        body = { email, otp, newPassword: password };
+      }
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -38,8 +42,13 @@ export default function AuthScreen({ onAuth }) {
         body: JSON.stringify(body),
       });
       const data = await res.json();
+
       if (!res.ok) {
         setError(data.error || 'Request failed');
+      } else if (mode === 'forgot') {
+        setPassword('');
+        setMode('verify');
+        setInfo('A 6-digit OTP was sent to your email. Check your inbox (and spam).');
       } else {
         onAuth(data.token, data.user);
       }
@@ -61,15 +70,19 @@ export default function AuthScreen({ onAuth }) {
             ? 'Welcome back'
             : mode === 'register'
             ? 'Create your account'
-            : 'Reset password'}
+            : mode === 'forgot'
+            ? 'Forgot password'
+            : 'Enter OTP code'}
         </h1>
         <p className="auth-sub">
-          {mode === 'reset'
-            ? 'Enter your username and recovery code to set a new password.'
+          {mode === 'forgot'
+            ? 'We will send a 6-digit OTP to your account email.'
+            : mode === 'verify'
+            ? 'Enter the code from your email and choose a new password.'
             : 'Sync your movies, anime & shows across your phone and laptop.'}
         </p>
 
-        {mode !== 'reset' && (
+        {(mode === 'login' || mode === 'register') && (
           <div className="auth-tabs">
             <button
               type="button"
@@ -90,53 +103,65 @@ export default function AuthScreen({ onAuth }) {
 
         <form className="auth-form" onSubmit={handleSubmit}>
           {error && <div className="auth-err">{error}</div>}
-          <div className="field">
-            <label>Username</label>
-            <input
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              placeholder="e.g. shayan"
-              autoComplete="username"
-              required
-            />
-          </div>
+          {info && (
+            <div style={{ background: 'rgba(95,211,162,.1)', border: '1px solid rgba(95,211,162,.35)', color: '#9ee8c7', padding: '10px 12px', borderRadius: 10, fontSize: 13 }}>
+              {info}
+            </div>
+          )}
 
-          {mode === 'reset' && (
+          {(mode === 'login' || mode === 'register') && (
             <div className="field">
-              <label>Recovery code</label>
+              <label>{mode === 'login' ? 'Username or email' : 'Username'}</label>
               <input
                 type="text"
-                value={recoveryCode}
-                onChange={(e) => setRecoveryCode(e.target.value)}
-                placeholder="Your recovery phrase or code"
-                autoComplete="off"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="e.g. shayan"
+                autoComplete="username"
                 required
               />
             </div>
           )}
 
-          <div className="field">
-            <label>{mode === 'reset' ? 'New password' : 'Password'}</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••"
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              required
-            />
-          </div>
-
-          {mode === 'register' && (
+          {(mode === 'register' || mode === 'forgot' || mode === 'verify') && (
             <div className="field">
-              <label>Recovery code (for forgot password)</label>
+              <label>{mode === 'forgot' ? 'Email or username' : 'Email'}</label>
+              <input
+                type={mode === 'register' ? 'email' : 'text'}
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
+                autoComplete="email"
+                required
+              />
+            </div>
+          )}
+
+          {mode === 'verify' && (
+            <div className="field">
+              <label>6-digit OTP</label>
               <input
                 type="text"
-                value={recoveryCode}
-                onChange={(e) => setRecoveryCode(e.target.value)}
-                placeholder="e.g. secret phrase or PIN"
-                autoComplete="off"
+                inputMode="numeric"
+                maxLength={6}
+                value={otp}
+                onChange={(e) => setOtp(e.target.value.replace(/\D/g, ''))}
+                placeholder="123456"
+                autoComplete="one-time-code"
+                required
+              />
+            </div>
+          )}
+
+          {mode !== 'forgot' && (
+            <div className="field">
+              <label>{mode === 'verify' ? 'New password' : 'Password'}</label>
+              <input
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••"
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
                 required
               />
             </div>
@@ -149,6 +174,8 @@ export default function AuthScreen({ onAuth }) {
               ? 'Sign in'
               : mode === 'register'
               ? 'Create account'
+              : mode === 'forgot'
+              ? 'Send OTP'
               : 'Reset password & sign in'}
           </button>
 
@@ -157,13 +184,13 @@ export default function AuthScreen({ onAuth }) {
               type="button"
               className="btn ghost sm"
               style={{ justifySelf: 'center', color: 'var(--text2)' }}
-              onClick={() => switchMode('reset')}
+              onClick={() => switchMode('forgot')}
             >
               Forgot password?
             </button>
           )}
 
-          {mode === 'reset' && (
+          {(mode === 'forgot' || mode === 'verify') && (
             <button
               type="button"
               className="btn ghost sm"
