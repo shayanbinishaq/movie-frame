@@ -52,10 +52,10 @@ export default function AuthScreen({ onAuth }) {
         body = { username, password };
       } else if (mode === 'forgot') {
         endpoint = '/api/auth/forgot-password';
-        body = { username, email };
+        body = { email };
       } else if (mode === 'newPassword') {
         endpoint = '/api/auth/reset-password';
-        body = { username, otp, newPassword: password };
+        body = { email, otp, newPassword: password };
       }
 
       const res = await fetch(endpoint, {
@@ -103,7 +103,7 @@ export default function AuthScreen({ onAuth }) {
           {(mode === 'login' || mode === 'register') &&
             'Sync your movies, anime & shows across your phone and laptop.'}
           {mode === 'forgot' &&
-            'Enter your username and the email where you want to receive the OTP.'}
+            'Enter your email to receive a 6-digit OTP code.'}
           {mode === 'otp' &&
             'Enter the 6-digit code sent to your email.'}
           {mode === 'askChange' &&
@@ -170,7 +170,7 @@ export default function AuthScreen({ onAuth }) {
               </div>
             )}
 
-            {(mode === 'login' || mode === 'register' || mode === 'forgot') && (
+            {(mode === 'login' || mode === 'register') && (
               <div className="field">
                 <label>Username</label>
                 <input
