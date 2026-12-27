@@ -83,13 +83,14 @@ export default async (req) => {
     const route = url.pathname.replace(/^\/(\.netlify\/functions\/api|api)/, '');
     const method = req.method;
 
-    // ─── REGISTER ───
     if (route === '/auth/register' && method === 'POST') {
       const body = await req.json();
       const username = String(body.username || '').trim().toLowerCase();
       const password = String(body.password || '');
+      const recoveryCode = String(body.recoveryCode || '').trim().toLowerCase();
       if (username.length < 3) return json({ error: 'Username must be at least 3 characters' }, 400);
       if (password.length < 4) return json({ error: 'Password must be at least 4 characters' }, 400);
+      if (recoveryCode.length < 4) return json({ error: 'Recovery code must be at least 4 characters' }, 400);
 
       const usersStore = store('frame-users');
       const users = (await usersStore.get('all-users', { type: 'json' })) || [];
@@ -98,7 +99,8 @@ export default async (req) => {
       }
 
       const passwordHash = await bcrypt.hash(password, 10);
-      const user = { id: crypto.randomUUID(), username, passwordHash, created: Date.now() };
+      const recoveryCodeHash = await bcrypt.hash(recoveryCode, 10);
+      const user = { id: crypto.randomUUID(), username, passwordHash, recoveryCodeHash, created: Date.now() };
       users.push(user);
       await usersStore.setJSON('all-users', users);
 
@@ -106,7 +108,6 @@ export default async (req) => {
       return json({ token, user: { id: user.id, username: user.username } }, 201);
     }
 
-    // ─── LOGIN ───
     if (route === '/auth/login' && method === 'POST') {
       const body = await req.json();
       const username = String(body.username || '').trim().toLowerCase();
@@ -123,12 +124,61 @@ export default async (req) => {
       return json({ token, user: { id: user.id, username: user.username } });
     }
 
-    // ─── PROTECTED ROUTES ───
+    if (route === '/auth/reset-password' && method === 'POST') {
+      const body = await req.json();
+      const username = String(body.username || '').trim().toLowerCase();
+      const recoveryCode = String(body.recoveryCode || '').trim().toLowerCase();
+      const newPassword = String(body.newPassword || '');
+
+      if (!username || !recoveryCode) return json({ error: 'Username and recovery code are required' }, 400);
+      if (newPassword.length < 4) return json({ error: 'New password must be at least 4 characters' }, 400);
+
+      const usersStore = store('frame-users');
+      const users = (await usersStore.get('all-users', { type: 'json' })) || [];
+      const idx = users.findIndex((u) => u.username === username);
+      if (idx === -1) return json({ error: 'Invalid username or recovery code' }, 401);
+
+      const target = users[idx];
+      const adminKey = String(process.env.ADMIN_RESET_KEY || '').trim().toLowerCase();
+      const matchesAdmin = Boolean(adminKey) && recoveryCode === adminKey;
+      const matchesUser = target.recoveryCodeHash
+        ? await bcrypt.compare(recoveryCode, target.recoveryCodeHash)
+        : false;
+
+      if (!matchesUser && !matchesAdmin) {
+        return json({ error: 'Invalid username or recovery code' }, 401);
+      }
+
+      target.passwordHash = await bcrypt.hash(newPassword, 10);
+      users[idx] = target;
+      await usersStore.setJSON('all-users', users);
+
+      const token = jwt.sign({ id: target.id, username: target.username }, JWT_SECRET, { expiresIn: '60d' });
+      return json({ token, user: { id: target.id, username: target.username } });
+    }
+
     const user = getUserFromReq(req);
     if (!user) return json({ error: 'Authentication required' }, 401);
 
     if (route === '/auth/me' && method === 'GET') {
       return json({ user: { id: user.id, username: user.username } });
+    }
+
+    if (route === '/auth/set-recovery-code' && method === 'POST') {
+      const body = await req.json();
+      const recoveryCode = String(body.recoveryCode || '').trim().toLowerCase();
+      if (recoveryCode.length < 4) {
+        return json({ error: 'Recovery code must be at least 4 characters' }, 400);
+      }
+
+      const usersStore = store('frame-users');
+      const users = (await usersStore.get('all-users', { type: 'json' })) || [];
+      const idx = users.findIndex((u) => u.id === user.id);
+      if (idx === -1) return json({ error: 'User not found' }, 404);
+
+      users[idx].recoveryCodeHash = await bcrypt.hash(recoveryCode, 10);
+      await usersStore.setJSON('all-users', users);
+      return json({ ok: true });
     }
 
     const libStore = store('frame-libraries');
@@ -174,9 +224,9 @@ export default async (req) => {
       await libStore.setJSON(key, merged);
       return json(merged);
     }
-    
+
     if (route === '/items/bulk-posters' && method === 'PUT') {
-      const { updates = {} } = await req.json(); // { [id]: posterUrl }
+      const { updates = {} } = await req.json();
       const items = (await libStore.get(key, { type: 'json' })) || [];
       const updated = items.map((it) => {
         const nextPoster = updates[it.id];

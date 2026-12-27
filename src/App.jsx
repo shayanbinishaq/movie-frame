@@ -32,8 +32,9 @@ export default function App() {
   const [toastMsg, setToastMsg] = useState('');
   const [fixingPosters, setFixingPosters] = useState(false);
   const [fixProgress, setFixProgress] = useState('');
+  const [recoveryInput, setRecoveryInput] = useState('');
+  const [savingRecovery, setSavingRecovery] = useState(false);
 
-  // Drag-and-drop state
   const [draggedId, setDraggedId] = useState(null);
   const [dragOverId, setDragOverId] = useState(null);
   const draggedIdRef = useRef(null);
@@ -90,7 +91,6 @@ export default function App() {
       const itemsData = await itemsRes.json();
       if (Array.isArray(itemsData)) setItems(itemsData);
     } catch {
-      // Handled by 401 logout or network error
     } finally {
       setLoading(false);
     }
@@ -176,7 +176,31 @@ export default function App() {
     notify(`Marked “${item.name}” as watched`);
   };
 
-  // Reorder cards and persist to cloud
+  const handleSaveRecoveryCode = async (e) => {
+    e.preventDefault();
+    if (recoveryInput.trim().length < 4) {
+      return notify('Recovery code must be at least 4 characters');
+    }
+    setSavingRecovery(true);
+    try {
+      const res = await apiFetch('/api/auth/set-recovery-code', {
+        method: 'POST',
+        body: JSON.stringify({ recoveryCode: recoveryInput }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        notify(data.error || 'Could not update recovery code');
+      } else {
+        setRecoveryInput('');
+        notify('Recovery code saved');
+      }
+    } catch {
+      notify('Could not update recovery code');
+    } finally {
+      setSavingRecovery(false);
+    }
+  };
+
   const commitReorder = async (sourceId, targetId) => {
     if (!sourceId || !targetId || sourceId === targetId) return;
 
@@ -204,7 +228,6 @@ export default function App() {
     }
   };
 
-  // Mobile long-press touch drag support
   const handleTouchStartCard = (id) => {
     clearTimeout(touchTimerRef.current);
     touchTimerRef.current = setTimeout(() => {
@@ -295,7 +318,6 @@ export default function App() {
           updates[item.id] = results[0].poster;
         }
       } catch {
-        // Keep existing poster if lookup fails
       }
       await new Promise((r) => setTimeout(r, 380));
     }
@@ -515,6 +537,23 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+                <div className="panel">
+                  <div className="p-ico"><RefreshCw size={18} /></div>
+                  <h3 className="big">Recovery Code</h3>
+                  <p className="d">Set or update a recovery code so you can reset your password anytime.</p>
+                  <form onSubmit={handleSaveRecoveryCode} style={{ display: 'flex', gap: 8 }}>
+                    <input
+                      type="text"
+                      value={recoveryInput}
+                      onChange={(e) => setRecoveryInput(e.target.value)}
+                      placeholder="New recovery code"
+                      required
+                    />
+                    <button className="btn primary" type="submit" disabled={savingRecovery}>
+                      {savingRecovery ? 'Saving…' : 'Save'}
+                    </button>
+                  </form>
+                </div>
               </div>
             </>
           ) : route === 'home' ? (
@@ -602,7 +641,6 @@ export default function App() {
                 </div>
               </header>
 
-              {/* Mobile quick category chips */}
               <div className="chips">
                 <button className={`chip-link ${route === 'all' ? 'active' : ''}`} onClick={() => setRoute('all')}>
                   All <small>{items.length}</small>
@@ -682,7 +720,6 @@ export default function App() {
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation */}
       <nav className="bottomnav" aria-label="Mobile navigation">
         <button className={`bn ${route === 'home' ? 'active' : ''}`} onClick={() => setRoute('home')}>
           <Home size={20} /><span>Home</span>
