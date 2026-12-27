@@ -49,13 +49,13 @@ export default function AuthScreen({ onAuth }) {
 
       if (mode === 'register') {
         endpoint = '/api/auth/register';
-        body = { username, email, password };
+        body = { username, password };
       } else if (mode === 'forgot') {
         endpoint = '/api/auth/forgot-password';
-        body = { email };
+        body = { username, email };
       } else if (mode === 'newPassword') {
         endpoint = '/api/auth/reset-password';
-        body = { email, otp, newPassword: password };
+        body = { username, otp, newPassword: password };
       }
 
       const res = await fetch(endpoint, {
@@ -72,7 +72,7 @@ export default function AuthScreen({ onAuth }) {
         setPassword('');
         setConfirmPassword('');
         setMode('otp');
-        setInfo('A 6-digit code was sent to your email. Check your inbox and spam folder.');
+        setInfo('OTP sent! Check your Gmail inbox (and spam folder).');
       } else {
         onAuth(data.token, data.user);
       }
@@ -94,7 +94,7 @@ export default function AuthScreen({ onAuth }) {
           {mode === 'login' && 'Welcome back'}
           {mode === 'register' && 'Create your account'}
           {mode === 'forgot' && 'Forgot password'}
-          {mode === 'otp' && 'Enter verification code'}
+          {mode === 'otp' && 'Enter OTP code'}
           {mode === 'askChange' && 'Change password?'}
           {mode === 'newPassword' && 'Set new password'}
         </h1>
@@ -103,11 +103,11 @@ export default function AuthScreen({ onAuth }) {
           {(mode === 'login' || mode === 'register') &&
             'Sync your movies, anime & shows across your phone and laptop.'}
           {mode === 'forgot' &&
-            'Enter your email or username and we will send a 6-digit code.'}
+            'Enter your username and the email where you want to receive the OTP.'}
           {mode === 'otp' &&
             'Enter the 6-digit code sent to your email.'}
           {mode === 'askChange' &&
-            'Your code is ready. Do you want to change your password now?'}
+            'Code entered. Do you want to change your password?'}
           {mode === 'newPassword' &&
             'Enter and confirm your new password.'}
         </p>
@@ -170,9 +170,9 @@ export default function AuthScreen({ onAuth }) {
               </div>
             )}
 
-            {(mode === 'login' || mode === 'register') && (
+            {(mode === 'login' || mode === 'register' || mode === 'forgot') && (
               <div className="field">
-                <label>{mode === 'login' ? 'Username or email' : 'Username'}</label>
+                <label>Username</label>
                 <input
                   type="text"
                   value={username}
@@ -184,14 +184,14 @@ export default function AuthScreen({ onAuth }) {
               </div>
             )}
 
-            {(mode === 'register' || mode === 'forgot') && (
+            {mode === 'forgot' && (
               <div className="field">
-                <label>{mode === 'forgot' ? 'Email or username' : 'Email'}</label>
+                <label>Email</label>
                 <input
-                  type={mode === 'register' ? 'email' : 'text'}
+                  type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder={mode === 'forgot' ? 'you@example.com or shayan' : 'you@example.com'}
+                  placeholder="you@gmail.com"
                   autoComplete="email"
                   required
                 />
@@ -200,7 +200,7 @@ export default function AuthScreen({ onAuth }) {
 
             {mode === 'otp' && (
               <div className="field">
-                <label>6-digit code</label>
+                <label>6-digit OTP</label>
                 <input
                   type="text"
                   inputMode="numeric"
